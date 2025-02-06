@@ -1,4 +1,4 @@
-package gitutils
+package scm
 
 import (
 	"path/filepath"
@@ -62,11 +62,25 @@ func TestGetGitContext(t *testing.T) {
 			gitInfo: &services.XscGitInfoContext{
 				GitRepoHttpsCloneUrl: "https://gitlab.com/attiasas/test-group/test-security-git.git",
 				GitRepoName:          "test-security-git",
-				GitProject:           "attiasas",
+				GitProject:           "attiasas/test-group",
 				GitProvider:          "gitlab",
 				BranchName:           "main",
 				LastCommitHash:       "ada14e9f525d8cbfb3c8c31ebe345d85ec342480",
 				LastCommitMessage:    "add npm",
+				LastCommitAuthor:     "attiasas",
+			},
+		},
+		{
+			name:                  "Gerrit Project (no owner)",
+			testProjectZipDirPath: filepath.Join(basePath, "gerrit"),
+			gitInfo: &services.XscGitInfoContext{
+				GitRepoHttpsCloneUrl: "https://gerrit.googlesource.com/git-repo",
+				GitRepoName:          "git-repo",
+				GitProject:           "git-repo",
+				GitProvider:          "gerrit",
+				BranchName:           "main",
+				LastCommitHash:       "a532f57a1f20623f5b9dd022493141a5b2a71009",
+				LastCommitMessage:    `clean project`,
 				LastCommitAuthor:     "attiasas",
 			},
 		},
@@ -115,7 +129,7 @@ func TestGetGitContext(t *testing.T) {
 			}
 			assert.NoError(t, err)
 			assert.NotNil(t, gitManager)
-			gitInfo, err := gitManager.GetGitContext()
+			gitInfo, err := gitManager.GetSourceControlContext()
 
 			if testCase.gitInfo == nil {
 				// Dirty project, we can't assert the git info
@@ -134,7 +148,7 @@ func TestGetGitProvider(t *testing.T) {
 	testCases := []struct {
 		name     string
 		url      string
-		provider GitProvider
+		provider ScProvider
 	}{
 		{
 			name:     "Github",
@@ -160,6 +174,21 @@ func TestGetGitProvider(t *testing.T) {
 			name:     "Azure",
 			url:      "https://dev.azure.com/attiasas/test-security-git/_git/test-security-git",
 			provider: Azure,
+		},
+		{
+			name:     "Gerrit",
+			url:      "https://gerrit.googlesource.com/git-repo",
+			provider: Gerrit,
+		},
+		{
+			name:     "Gitea",
+			url:      "https://gitea.com/gitea/helm-chart.git",
+			provider: Gitea,
+		},
+		{
+			name:     "AWS CodeCommit",
+			url:      "https://git-codecommit.us-west-2.amazonaws.com/v1/repos/test-repo",
+			provider: AWSCodeCommit,
 		},
 		{
 			name:     "Unknown",
@@ -198,9 +227,24 @@ func TestGetGitProject(t *testing.T) {
 			project: "repo-name",
 		},
 		{
+			name:    "Gitlab Project (group tree structure)",
+			url:     "https://gitlab.com/attiasas/test-group/test-security-git.git",
+			project: "attiasas/test-group",
+		},
+		{
 			name:    "Bitbucket SSH",
 			url:     "ssh://git@git.jfrog.info/~assafa/test-security-git.git",
 			project: "~assafa",
+		},
+		{
+			name:    "Gerrit - No project name",
+			url:     "https://gerrit.googlesource.com/git-repo",
+			project: "git-repo",
+		},
+		{
+			name:    "codecommit",
+			url:     "https://git-codecommit.us-west-2.amazonaws.com/v1/repos/test-repo",
+			project: "test-repo",
 		},
 	}
 	for _, testCase := range testCases {
