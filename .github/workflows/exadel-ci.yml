@@ -1,0 +1,32 @@
+name: Exadel CI
+
+# Build-and-test verification for the Exadel copy. Self-contained by design:
+# GitHub-hosted runners, no secrets, no reusable workflows from another
+# organisation, and nothing fetched from the upstream repository.
+#
+# Upstream's test.yml drives integration suites against a live JFrog Platform
+# (PLATFORM_URL / PLATFORM_ADMIN_TOKEN). Those credentials cannot be issued
+# here, so this workflow runs only the layers that need no platform.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Build
+        run: go build ./...
+      # Measured green across all 18 packages in these trees.
+      - name: Unit tests
+        run: go test ./utils/... ./jas/...
