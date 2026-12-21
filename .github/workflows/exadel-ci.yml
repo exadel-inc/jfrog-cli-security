@@ -4,9 +4,11 @@ name: Exadel CI
 # GitHub-hosted runners, no secrets, no reusable workflows from another
 # organisation, and nothing fetched from the upstream repository.
 #
-# Upstream's test.yml drives integration suites against a live JFrog Platform
-# (PLATFORM_URL / PLATFORM_ADMIN_TOKEN). Those credentials cannot be issued
-# here, so this workflow runs only the layers that need no platform.
+# Upstream's analysis.yml covers the same ground, but reaches every tool
+# through actions in the upstream organisation at a moving ref, so it is
+# disabled here and its checks are inlined below. Its lint step is not: the
+# repository carries no .golangci.yml, so the ruleset that step applies lives
+# in the upstream organisation, not in this tree.
 on:
   pull_request:
   workflow_dispatch:
@@ -27,6 +29,34 @@ jobs:
         run: go vet ./...
       - name: Build
         run: go build ./...
-      # Measured green across all 18 packages in these trees.
       - name: Unit tests
         run: go test ./utils/... ./jas/...
+
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # go-version-file matters here: gofmt's rules move between releases, and
+      # two files in this tree are reported by Go 1.27's gofmt but not by the
+      # 1.26.11 the module declares.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  spelling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # The public action upstream's own spell check uses; pinned to a release
+      # rather than the moving ref it takes.
+      - uses: crate-ci/typos@v1
