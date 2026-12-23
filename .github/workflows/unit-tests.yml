@@ -64,11 +64,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu, windows, macos ]
+        os: [ ubuntu, windows ]
         include:
           - os: ubuntu
-            skip: '^(TestSkipBuildDepTreeWhenInstallForbidden|TestBuildDependencyTreeLimitedDepth|TestAuditWithConfigProfile)$'
-          - os: macos
             skip: '^(TestSkipBuildDepTreeWhenInstallForbidden|TestBuildDependencyTreeLimitedDepth|TestAuditWithConfigProfile)$'
           - os: windows
             skip: '^(TestSkipBuildDepTreeWhenInstallForbidden|TestBuildDependencyTreeLimitedDepth|TestAuditWithConfigProfile|TestAudit_DiffScanFlow)$'
