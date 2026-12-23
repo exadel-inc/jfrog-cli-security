@@ -16,9 +16,10 @@ runs:
   steps:
   
     - name: Setup Go with cache
-      uses: jfrog/.github/actions/install-go-with-cache@main
+      uses: actions/setup-go@v6
       with:
         go-version-file: ${{ inputs.go-version-file }}
+        cache: true
         
     - name: install ruby
       uses: ruby/setup-ruby@v1
