@@ -1188,6 +1188,16 @@ func SplitComponentIdRaw(componentId string) (string, string, string) {
 			compName = splitCompId[len(splitCompId)-3]
 			compVersion = fmt.Sprintf("%s:%s", splitCompId[len(splitCompId)-2], splitCompId[len(splitCompId)-1])
 		}
+	case "deb":
+		// Debian identifier structure: deb://distribution:release:package:version
+		// The version may contain an epoch prefix separated by a colon (e.g. "1:9.18.49-1~deb12u1").
+		if splitCompId := strings.SplitN(packageId, ":", 4); len(splitCompId) == 4 {
+			compName = strings.Join(splitCompId[:3], ":")
+			compVersion = splitCompId[3]
+		} else if lastColonIndex := strings.LastIndex(packageId, ":"); lastColonIndex != -1 {
+			compName = packageId[:lastColonIndex]
+			compVersion = packageId[lastColonIndex+1:]
+		}
 	default:
 		// All other identifiers look like this: package-type://package-name:version.
 		// Sometimes there's a namespace or a group before the package name, separated by a '/' or a ':'.

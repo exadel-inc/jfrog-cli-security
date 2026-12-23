@@ -1027,6 +1027,30 @@ func TestPurlToXrayComponentId(t *testing.T) {
 	}
 }
 
+func TestSplitComponentIdRaw(t *testing.T) {
+	tests := []struct {
+		name            string
+		componentId     string
+		expectedName    string
+		expectedVersion string
+		expectedType    string
+	}{
+		{"gav", "gav://antparent:ant:1.6.5", "antparent:ant", "1.6.5", "gav"},
+		{"rpm", "rpm://7:openssl:0:1.1.0l", "openssl", "0:1.1.0l", "rpm"},
+		{"deb", "deb://debian:12:libxml2:2.9.14+dfsg-1.3~deb12u4", "debian:12:libxml2", "2.9.14+dfsg-1.3~deb12u4", "deb"},
+		{"deb with epoch", "deb://debian:bookworm:bind9-libs:1:9.18.49-1~deb12u1", "debian:bookworm:bind9-libs", "1:9.18.49-1~deb12u1", "deb"},
+		{"invalid", "invalid-comp-id", "invalid-comp-id", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, version, packageType := SplitComponentIdRaw(tt.componentId)
+			assert.Equal(t, tt.expectedName, name)
+			assert.Equal(t, tt.expectedVersion, version)
+			assert.Equal(t, tt.expectedType, packageType)
+		})
+	}
+}
+
 func TestXrayComponentIdToPurl(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1036,6 +1060,7 @@ func TestXrayComponentIdToPurl(t *testing.T) {
 		{"gav", "gav://xpp3:xpp3_min:1.1.4c", "pkg:maven/xpp3/xpp3_min@1.1.4c"},
 		{"npm", "npm://@scope/package:1.0.0", "pkg:npm/%40scope/package@1.0.0"},
 		{"go", "go://github.com/gophish/gophish:v0.1.2", "pkg:golang/github.com/gophish/gophish@v0.1.2"},
+		{"deb with epoch", "deb://debian:bookworm:bind9-libs:1:9.18.49-1~deb12u1", "pkg:deb/debian/bookworm/bind9-libs@1%3A9.18.49-1~deb12u1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
