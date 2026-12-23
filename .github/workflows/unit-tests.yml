@@ -3,6 +3,12 @@ name: Unit Tests
 # The unit tests need no JFrog Platform, registry or token. The integration
 # suites in `test.yml` do (`--jfrog.url`, `--jfrog.adminToken`), so they are not
 # part of the checks that run here.
+#
+# The tests are run package by package, without the repository's root package.
+# Its `TestMain` creates a default server config against a JFrog Platform
+# (`localhost:8083` when none is given) and exits when it cannot, even for
+# `--test.unit`; `TestUnitTests` in that package does no more than run `go test`
+# on every other package, which is what the step below does.
 
 on:
   push:
@@ -49,7 +55,8 @@ jobs:
           install-swift: 'true'
 
       - name: Run tests
-        run: go test -v github.com/jfrog/jfrog-cli-security --race --timeout 40m --ci.runId=${{ runner.os }}-sec-test -covermode atomic -coverprofile=cover-unit-tests --test.unit
+        shell: bash
+        run: go test -v -race -timeout 40m -covermode atomic -coverprofile=cover-unit-tests $(go list ./... | grep -v -x 'github.com/jfrog/jfrog-cli-security')
 
   Unit_Tests_Result:
     name: Unit Tests (result)
