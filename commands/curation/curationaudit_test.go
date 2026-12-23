@@ -8548,3 +8548,33 @@ func Test_selectableRowNumbers(t *testing.T) {
 	assert.Equal(t, []string{"1", "3"}, selectableRowNumbers(rows, waiverSelectable(npmLogReport)), "numbers must match the table rows")
 	assert.Empty(t, selectableRowNumbers([]*PackageStatus{allVersions}, waiverSelectable(npmLogReport)))
 }
+
+// TestAuditTreeUvProjectWithoutDependenciesDoesNotPanic is a regression test: a uv
+// project whose lock holds only the root package produced a tree with a root but a nil
+// FlatTree, and auditTree dereferenced it.
+func TestAuditTreeUvProjectWithoutDependenciesDoesNotPanic(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "pyproject.toml"), []byte(`[project]
+name = "example-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[[tool.uv.index]]
+default = true
+name = "artifactory-repo"
+url = "https://host/artifactory/api/pypi/uv-test-repo/simple"
+`), 0644))
+	prevWd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(projectDir))
+	defer clienttestutils.ChangeDirAndAssert(t, prevWd)
+
+	ca := NewCurationAuditCommand()
+	ca.SetServerDetails(&config.ServerDetails{Url: "https://host/", ArtifactoryUrl: "https://host/artifactory/"})
+
+	err = ca.auditTree(techutils.Uv, map[string]*CurationReport{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "found no dependencies")
+}
