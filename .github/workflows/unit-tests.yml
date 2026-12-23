@@ -14,7 +14,8 @@ name: Unit Tests
 # store and JFrog home interfere with each other.
 #
 # Four tests fail on this copy of the code for reasons outside the workflow, and
-# are skipped (`-skip`) until the code is brought up to date:
+# are skipped (`-skip`) until the code is brought up to date or the fixture is
+# restored:
 #   TestSkipBuildDepTreeWhenInstallForbidden  its `SkipTestIfDurationNotPassed`
 #                                             window (01-10-2026 + 60 days) ended
 #                                             on 30 November and the NuGet restore
@@ -22,10 +23,13 @@ name: Unit Tests
 #   TestBuildDependencyTreeLimitedDepth       expects axios 1.21.1; `pnpm install`
 #                                             now resolves axios 1.23.0 (published
 #                                             on 22 December).
-#   TestAuditWithConfigProfile                the secrets scanner now reports 8
-#                                             findings where the test expects 13
-#                                             (`Enable only secrets scanner`,
-#                                             `Enable All Scanners`).
+#   TestAuditWithConfigProfile                expects 13 secrets findings (45 with
+#                                             every scanner); the fixture that holds
+#                                             five of them,
+#                                             `tests/testdata/projects/jas/jas/secrets/api_secrets/tokens`,
+#                                             is not in this repository because it
+#                                             held live credentials, so 8 (40) are
+#                                             found.
 #   TestAudit_DiffScanFlow (Windows only)     `pip install` of the shared fixture's
 #                                             PyYAML==5.2 builds from source and
 #                                             fails there.
