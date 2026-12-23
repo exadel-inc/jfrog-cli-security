@@ -1365,6 +1365,9 @@ func (ca *CurationAuditCommand) auditTree(tech techutils.Technology, results map
 			}
 			return nil
 		}
+	}
+	// A project with a root but no dependencies (e.g. an empty uv.lock) yields no flat tree.
+	if len(depTreeResult.FullDepTrees) == 0 || depTreeResult.FlatTree == nil {
 		return errorutils.CheckErrorf("found no dependencies for the audited project using '%v' as the package manager", tech.String())
 	}
 	rtManager, serverDetails, err := ca.getRtManagerAndAuth(tech)
