@@ -1,0 +1,61 @@
+name: Unit Tests
+
+# The unit tests need no JFrog Platform, registry or token. The integration
+# suites in `test.yml` do (`--jfrog.url`, `--jfrog.adminToken`), so they are not
+# part of the checks that run here.
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    tags-ignore:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  CI: true
+
+jobs:
+  Unit_Tests:
+    name: "[${{ matrix.os }}] Unit Tests"
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu, windows, macos ]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          allow-unsafe-pr-checkout: true
+
+      - name: Install and Setup Dependencies
+        uses: ./.github/actions/install-and-setup
+        with:
+          install-swift: 'true'
+
+      - name: Run tests
+        run: go test -v github.com/jfrog/jfrog-cli-security --race --timeout 40m --ci.runId=${{ runner.os }}-sec-test -covermode atomic -coverprofile=cover-unit-tests --test.unit
+
+  Unit_Tests_Result:
+    name: Unit Tests (result)
+    needs: Unit_Tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every unit test job passed
+        run: test "${{ needs.Unit_Tests.result }}" = success
