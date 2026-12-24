@@ -212,7 +212,7 @@ func expandPnpmWorkspaceDirs(curWd string) []string {
 // if needed, then calls `pnpm ls --json` to obtain the full dependency tree.
 func buildDependencyTreeFromPnpmLs(pnpmExecPath, currentDir string, params technologies.BuildInfoBomGeneratorParams) (dependencyTrees []*xrayUtils.GraphNode, uniqueDeps []string, err error) {
 	var dirForDependenciesCalculation string
-	if dirForDependenciesCalculation, err = installProjectIfNeeded(pnpmExecPath, currentDir); errorutils.CheckError(err) != nil {
+	if dirForDependenciesCalculation, err = installProjectIfNeeded(pnpmExecPath, currentDir, params.InstallCommandArgs); errorutils.CheckError(err) != nil {
 		return
 	}
 	if dirForDependenciesCalculation == "" {
@@ -227,16 +227,20 @@ func buildDependencyTreeFromPnpmLs(pnpmExecPath, currentDir string, params techn
 }
 
 // installProjectIfNeeded runs `pnpm install --ignore-scripts` in a temp copy of the
-// project when pnpm-lock.yaml or node_modules/.pnpm is missing.
+// project when pnpm-lock.yaml or node_modules/.pnpm is missing. When installCommandArgs
+// is provided, `pnpm <installCommandArgs...>` always runs instead, matching yarn.
 // Returns the temp dir path, or "" if no install was needed.
-func installProjectIfNeeded(pnpmExecPath, workingDir string) (dirForDependenciesCalculation string, err error) {
-	lockFileExists, err := fileutils.IsFileExists(filepath.Join(workingDir, "pnpm-lock.yaml"), false)
-	if err != nil {
-		return
-	}
-	pnpmDirExists, err := fileutils.IsDirExists(filepath.Join(workingDir, "node_modules", ".pnpm"), false)
-	if err != nil || (lockFileExists && pnpmDirExists) {
-		return
+func installProjectIfNeeded(pnpmExecPath, workingDir string, installCommandArgs []string) (dirForDependenciesCalculation string, err error) {
+	if len(installCommandArgs) == 0 {
+		installCommandArgs = []string{"install", npm.IgnoreScriptsFlag}
+		var lockFileExists, pnpmDirExists bool
+		if lockFileExists, err = fileutils.IsFileExists(filepath.Join(workingDir, "pnpm-lock.yaml"), false); err != nil {
+			return
+		}
+		pnpmDirExists, err = fileutils.IsDirExists(filepath.Join(workingDir, "node_modules", ".pnpm"), false)
+		if err != nil || (lockFileExists && pnpmDirExists) {
+			return
+		}
 	}
 	log.Debug("Installing Pnpm project:", workingDir)
 	dirForDependenciesCalculation, err = fileutils.CreateTempDir()
@@ -255,7 +259,7 @@ func installProjectIfNeeded(pnpmExecPath, workingDir string) (dirForDependencies
 		err = fmt.Errorf("failed copying project to temp dir: %w", err)
 		return
 	}
-	output, err := getPnpmCmd(pnpmExecPath, dirForDependenciesCalculation, "install", npm.IgnoreScriptsFlag).GetCmd().CombinedOutput()
+	output, err := getPnpmCmd(pnpmExecPath, dirForDependenciesCalculation, installCommandArgs[0], installCommandArgs[1:]...).GetCmd().CombinedOutput()
 	if err != nil {
 		err = fmt.Errorf("failed to install project: %w\n%s", err, string(output))
 	}
