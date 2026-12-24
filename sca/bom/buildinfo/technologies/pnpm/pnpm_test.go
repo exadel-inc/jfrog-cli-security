@@ -244,6 +244,38 @@ func TestBuildDependencyTree(t *testing.T) {
 	}
 }
 
+// TestBuildDependencyTreeWorkspace verifies the audit path scans every pnpm workspace
+// member (pnpm ls -r), not only the root, and that a workspace link between members
+// stays in the tree but is not reported as a published package.
+func TestBuildDependencyTreeWorkspace(t *testing.T) {
+	_, cleanUp := technologies.CreateTestWorkspace(t, filepath.Join("projects", "package-managers", "pnpm", "pnpm-workspace"))
+	defer cleanUp()
+
+	params := technologies.BuildInfoBomGeneratorParams{MaxTreeDepth: "Infinity"}
+	assert.Contains(t, getPnpmLsArgs(".", params), "--recursive")
+	assert.NotContains(t, getPnpmLsArgs(t.TempDir(), params), "--recursive")
+
+	trees, uniqueDeps, err := BuildDependencyTree(*params.SetNpmScope("all"))
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{
+		"npm://root-ws:1.0.0",
+		"npm://json:9.0.6",
+		"npm://b:0.2.0",
+		"npm://a:0.1.0",
+		"npm://xml:1.0.1",
+	}, uniqueDeps)
+	ids := map[string]*xrayUtils.GraphNode{}
+	for _, tree := range trees {
+		ids[tree.Id] = tree
+	}
+	assert.Len(t, ids, 3)
+	if member := ids["npm://a:0.1.0"]; assert.NotNil(t, member) {
+		assert.NotNil(t, findNodeByID(member, "npm://xml:1.0.1"))
+		assert.NotNil(t, findNodeByID(member, "npm://b:link:../b"))
+	}
+}
+
 // TestInstallProjectIfNeeded verifies that installProjectIfNeeded creates a temp dir
 // with node_modules installed without touching the original project directory.
 func TestInstallProjectIfNeeded(t *testing.T) {
