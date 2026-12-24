@@ -44,8 +44,10 @@ type BuildInfoBomGeneratorParams struct {
 	// Artifactory Repository params
 	ServerDetails          *config.ServerDetails
 	DependenciesRepository string
-	IgnoreConfigFile       bool
-	InsecureTls            bool
+	// DependenciesSnapshotRepository resolves Maven -SNAPSHOT versions; set from maven.yaml resolver.snapshotRepo.
+	DependenciesSnapshotRepository string
+	IgnoreConfigFile               bool
+	InsecureTls                    bool
 	// Install params
 	SkipAutoInstall    bool
 	InstallCommandName string

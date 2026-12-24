@@ -61,6 +61,7 @@ var mavenDepTreeJar []byte
 type MavenDepTreeManager struct {
 	DepTreeManager
 	isInstalled          bool
+	snapshotRepo         string
 	isCurationCmd        bool
 	mvnIncludePluginDeps bool
 	curationCacheFolder  string
@@ -76,6 +77,7 @@ func NewMavenDepTreeManager(params *DepTreeParams, cmdName MavenDepTreeCmd) *Mav
 	return &MavenDepTreeManager{
 		DepTreeManager:       depTreeManager,
 		isInstalled:          params.IsMavenDepTreeInstalled,
+		snapshotRepo:         params.SnapshotRepo,
 		cmdName:              cmdName,
 		isCurationCmd:        params.IsCurationCmd,
 		mvnIncludePluginDeps: params.MvnIncludePluginDeps,
@@ -375,7 +377,14 @@ func (mdt *MavenDepTreeManager) createSettingsXmlWithConfiguredArtifactory(setti
 
 	// Plain audit runs use the template directly; only curation seeds from ~/.m2/settings.xml.
 	if !mdt.isCurationCmd {
-		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, defaultSettingsID)
+		// -SNAPSHOT versions resolve from the configured snapshot repository, not the releases one.
+		snapshotRepositoryFullPath := ""
+		if mdt.snapshotRepo != "" {
+			if snapshotRepositoryFullPath, err = url.JoinPath(mdt.server.ArtifactoryUrl, mdt.snapshotRepo); err != nil {
+				return err
+			}
+		}
+		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, snapshotRepositoryFullPath, defaultSettingsID)
 	}
 
 	userSettingsPath := mdt.userSettingsXmlPath
@@ -383,7 +392,7 @@ func (mdt *MavenDepTreeManager) createSettingsXmlWithConfiguredArtifactory(setti
 		homeDir, homeErr := os.UserHomeDir()
 		if homeErr != nil {
 			log.Warn("Could not resolve user home directory, using settings.xml template:", homeErr.Error())
-			return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, curationSettingsID)
+			return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, "", curationSettingsID)
 		}
 		userSettingsPath = filepath.Join(homeDir, ".m2", settingsXmlFile)
 	}
@@ -391,31 +400,33 @@ func (mdt *MavenDepTreeManager) createSettingsXmlWithConfiguredArtifactory(setti
 	exists, err := fileutils.IsFileExists(userSettingsPath, false)
 	if err != nil {
 		log.Warn(fmt.Sprintf("Could not stat settings.xml at %s (%v); falling back to built-in template.", userSettingsPath, err))
-		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, curationSettingsID)
+		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, "", curationSettingsID)
 	}
 	if exists {
 		log.Debug("Seeding temp settings.xml from existing user settings:", userSettingsPath)
 		return mdt.createSettingsXmlFromExisting(userSettingsPath, username, password, remoteRepositoryFullPath)
 	}
-	return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, curationSettingsID)
+	return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, "", curationSettingsID)
 }
 
-func (mdt *MavenDepTreeManager) createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, id string) error {
+func (mdt *MavenDepTreeManager) createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, snapshotRepositoryFullPath, id string) error {
 	SettingsTemplate, err := template.New("settings").Parse(settingsXmlTemplate)
 	if err != nil {
 		return err
 	}
 	buf := &bytes.Buffer{}
 	err = SettingsTemplate.Execute(buf, struct {
-		ID                       string
-		Username                 string
-		Password                 string // #nosec G117 -- written to local temp file only
-		RemoteRepositoryFullPath string
+		ID                         string
+		Username                   string
+		Password                   string // #nosec G117 -- written to local temp file only
+		RemoteRepositoryFullPath   string
+		SnapshotRepositoryFullPath string
 	}{
-		ID:                       id,
-		Username:                 username,
-		Password:                 password,
-		RemoteRepositoryFullPath: remoteRepositoryFullPath,
+		ID:                         id,
+		Username:                   username,
+		Password:                   password,
+		RemoteRepositoryFullPath:   remoteRepositoryFullPath,
+		SnapshotRepositoryFullPath: snapshotRepositoryFullPath,
 	})
 	if err != nil {
 		return err
@@ -431,12 +442,12 @@ func (mdt *MavenDepTreeManager) createSettingsXmlFromExisting(userSettingsPath, 
 	doc := etree.NewDocument()
 	if err := doc.ReadFromFile(userSettingsPath); err != nil {
 		log.Warn(fmt.Sprintf("Could not parse settings.xml at %s (%v); falling back to built-in template.", userSettingsPath, err))
-		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, curationSettingsID)
+		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, "", curationSettingsID)
 	}
 	root := doc.SelectElement("settings")
 	if root == nil {
 		log.Warn(fmt.Sprintf("settings.xml at %s has no <settings> root; falling back to built-in template.", userSettingsPath))
-		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, curationSettingsID)
+		return mdt.createSettingsXmlFromTemplate(username, password, remoteRepositoryFullPath, "", curationSettingsID)
 	}
 
 	upsertCurationServer(root, username, password)

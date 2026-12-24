@@ -59,6 +59,20 @@ func TestResolveTechParams(t *testing.T) {
 		assert.Empty(t, generator.params.DependenciesRepository)
 	})
 
+	t.Run("reads the Maven snapshot resolver repository", func(t *testing.T) {
+		projectRoot := isolateResolverConfig(t)
+		projectsDir := filepath.Join(projectRoot, ".jfrog", "projects")
+		require.NoError(t, os.MkdirAll(projectsDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(projectsDir, "maven.yaml"),
+			[]byte("version: 1\ntype: maven\nresolver:\n  serverId: test\n  releaseRepo: maven-releases-vir\n  snapshotRepo: maven-snapshots-vir\n"), 0o644))
+
+		mavenParams, _, err := NewBuildInfoBomGenerator().resolveTechParams(techutils.Maven)
+		require.NoError(t, err)
+		assert.Equal(t, "maven-releases-vir", mavenParams.DependenciesRepository)
+		assert.Equal(t, "maven-snapshots-vir", mavenParams.DependenciesSnapshotRepository)
+		assert.Equal(t, "maven-snapshots-vir", buildJavaDepTreeParams(mavenParams, nil, "").SnapshotRepo)
+	})
+
 	t.Run("isolates ServerDetails from in-place mutation", func(t *testing.T) {
 		shared := &config.ServerDetails{
 			ServerId:       "test",
