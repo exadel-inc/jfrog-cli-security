@@ -112,6 +112,51 @@ func TestParsePnpmLockFileOptionalDependencies(t *testing.T) {
 	assert.Equal(t, "2.3.3", deps["fsevents"].Version)
 }
 
+// TestParsePnpmLockFileSnapshotOptionalDependencies ensures transitive optionalDependencies
+// recorded under snapshots are walked, including snapshots that have no regular dependencies.
+func TestParsePnpmLockFileSnapshotOptionalDependencies(t *testing.T) {
+	dir := t.TempDir()
+	lock := "lockfileVersion: '9.0'\n" +
+		"importers:\n" +
+		"  .:\n" +
+		"    dependencies:\n" +
+		"      cli-table3:\n" +
+		"        specifier: 0.6.5\n" +
+		"        version: 0.6.5\n" +
+		"      esbuild:\n" +
+		"        specifier: 0.21.5\n" +
+		"        version: 0.21.5\n" +
+		"snapshots:\n" +
+		"  '@colors/colors@1.5.0':\n" +
+		"    optional: true\n" +
+		"  '@esbuild/linux-x64@0.21.5':\n" +
+		"    optional: true\n" +
+		"  cli-table3@0.6.5:\n" +
+		"    dependencies:\n" +
+		"      string-width: 4.2.3\n" +
+		"    optionalDependencies:\n" +
+		"      '@colors/colors': 1.5.0\n" +
+		"  esbuild@0.21.5:\n" +
+		"    optionalDependencies:\n" +
+		"      '@esbuild/linux-x64': 0.21.5\n" +
+		"  string-width@4.2.3: {}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pnpm-lock.yaml"), []byte(lock), 0o644))
+
+	projects, err := parsePnpmLockFile(dir, ".")
+	require.NoError(t, err)
+	require.Len(t, projects, 1)
+
+	deps := projects[0].Dependencies
+	cliTable := deps["cli-table3"].Dependencies
+	assert.Contains(t, cliTable, "string-width")
+	require.Contains(t, cliTable, "@colors/colors", "snapshot optionalDependencies must be curated")
+	assert.Equal(t, pnpmLsDependency{From: "@colors/colors", Version: "1.5.0"}, cliTable["@colors/colors"])
+
+	esbuild := deps["esbuild"].Dependencies
+	require.Contains(t, esbuild, "@esbuild/linux-x64", "snapshots with only optionalDependencies must be walked")
+	assert.Equal(t, "0.21.5", esbuild["@esbuild/linux-x64"].Version)
+}
+
 func viteFixtureDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.Abs("../../../../..")
