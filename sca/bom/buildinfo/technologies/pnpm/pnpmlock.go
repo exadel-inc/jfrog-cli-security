@@ -38,6 +38,9 @@ type pnpmLockSnapshot struct {
 	// Dependencies are keyed by bare package name; values are either a plain
 	// version string or a version+peer-suffix string (e.g. "3.0.5(@foo/bar@1.2)").
 	Dependencies map[string]string `yaml:"dependencies"`
+	// OptionalDependencies use the same format as Dependencies. pnpm installs them
+	// whenever the platform allows, so they are curated like regular dependencies.
+	OptionalDependencies map[string]string `yaml:"optionalDependencies"`
 }
 
 // parsePnpmLockFile reads workingDir/pnpm-lock.yaml and converts it into []pnpmLsProject,
@@ -171,23 +174,25 @@ func buildDepsMap(deps map[string]pnpmLockDep, snapshots map[string]pnpmLockSnap
 // walkSnapshot recursively resolves transitive dependencies from the snapshots block.
 func walkSnapshot(snapshotKey string, snapshots map[string]pnpmLockSnapshot, visited map[string]bool) map[string]pnpmLsDependency {
 	snap, ok := snapshots[snapshotKey]
-	if !ok || len(snap.Dependencies) == 0 {
+	if !ok || len(snap.Dependencies)+len(snap.OptionalDependencies) == 0 {
 		return nil
 	}
 	result := make(map[string]pnpmLsDependency)
-	for name, rawRef := range snap.Dependencies {
-		realName, cleanVersion := resolveRefName(name, rawRef)
-		childKey := buildSnapshotKey(name, rawRef)
-		entry := pnpmLsDependency{
-			From:    realName,
-			Version: cleanVersion,
+	for _, deps := range []map[string]string{snap.Dependencies, snap.OptionalDependencies} {
+		for name, rawRef := range deps {
+			realName, cleanVersion := resolveRefName(name, rawRef)
+			childKey := buildSnapshotKey(name, rawRef)
+			entry := pnpmLsDependency{
+				From:    realName,
+				Version: cleanVersion,
+			}
+			if !visited[childKey] {
+				visited[childKey] = true
+				entry.Dependencies = walkSnapshot(childKey, snapshots, visited)
+				visited[childKey] = false
+			}
+			result[name] = entry
 		}
-		if !visited[childKey] {
-			visited[childKey] = true
-			entry.Dependencies = walkSnapshot(childKey, snapshots, visited)
-			visited[childKey] = false
-		}
-		result[name] = entry
 	}
 	return result
 }
