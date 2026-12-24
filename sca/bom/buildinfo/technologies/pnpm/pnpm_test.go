@@ -256,7 +256,7 @@ func TestInstallProjectIfNeeded(t *testing.T) {
 	pnpmExecPath, _, err := getPnpmExecPath()
 	assert.NoError(t, err)
 
-	dirForDependenciesCalculation, err := installProjectIfNeeded(pnpmExecPath, currentDir)
+	dirForDependenciesCalculation, err := installProjectIfNeeded(pnpmExecPath, currentDir, nil)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, dirForDependenciesCalculation)
 
@@ -266,6 +266,36 @@ func TestInstallProjectIfNeeded(t *testing.T) {
 
 	// Original directory must NOT have node_modules created.
 	nodeModulesExist, err = fileutils.IsDirExists(filepath.Join(currentDir, "node_modules"), false)
+	assert.NoError(t, err)
+	assert.False(t, nodeModulesExist)
+}
+
+// TestInstallProjectIfNeededWithCustomInstallCommand verifies that user-provided
+// InstallCommandArgs replace the default install command and run even when the
+// project is already installed.
+func TestInstallProjectIfNeededWithCustomInstallCommand(t *testing.T) {
+	_, cleanUp := technologies.CreateTestWorkspace(t, filepath.Join("projects", "package-managers", "npm", "npm-no-lock"))
+	defer cleanUp()
+
+	currentDir, err := coreutils.GetWorkingDirectory()
+	require.NoError(t, err)
+	pnpmExecPath, _, err := getPnpmExecPath()
+	require.NoError(t, err)
+	// Mark the project as installed so the default flow would skip installation.
+	require.NoError(t, os.WriteFile(filepath.Join(currentDir, "pnpm-lock.yaml"), []byte("lockfileVersion: '9.0'\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(currentDir, "node_modules", ".pnpm"), 0o755))
+
+	dirForDependenciesCalculation, err := installProjectIfNeeded(pnpmExecPath, currentDir, []string{"install", "--lockfile-only"})
+	require.NoError(t, err)
+	require.NotEmpty(t, dirForDependenciesCalculation)
+	defer func() { assert.NoError(t, fileutils.RemoveTempDir(dirForDependenciesCalculation)) }()
+
+	// The custom command must have run: the placeholder lockfile is now resolved.
+	lockFile, err := os.ReadFile(filepath.Join(dirForDependenciesCalculation, "pnpm-lock.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(lockFile), "xml@1.0.1")
+	// --lockfile-only must have been honored: no packages installed.
+	nodeModulesExist, err := fileutils.IsDirExists(filepath.Join(dirForDependenciesCalculation, "node_modules", "xml"), false)
 	assert.NoError(t, err)
 	assert.False(t, nodeModulesExist)
 }
