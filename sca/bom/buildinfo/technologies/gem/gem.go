@@ -204,7 +204,7 @@ func calculateDependencies(bundleExecPath, workingDir string, _ technologies.Bui
 // parseLockfileToInternalData parses a Gemfile.lock file line by line to extract gem specifications and their dependencies.
 func parseLockfileToInternalData(lockFilePath string) (
 	orderedGems []*internalGemRef,
-	resolvedVersions map[string]string,
+	resolvedVersions map[string][]string,
 	err error,
 ) {
 	file, ioErr := os.Open(lockFilePath)
@@ -221,7 +221,7 @@ func parseLockfileToInternalData(lockFilePath string) (
 
 	if !advanceToSpecs(scanner) {
 		log.Debug("Could not find 'specs:' section in Gemfile.lock. Assuming no dependencies.")
-		return []*internalGemRef{}, make(map[string]string), nil
+		return []*internalGemRef{}, make(map[string][]string), nil
 
 	}
 
@@ -255,12 +255,14 @@ func advanceToSpecs(scanner *bufio.Scanner) bool {
 
 // parseSpecsSection processes the lines within the "specs:" block of the lockfile.
 // It uses indentation levels to distinguish between gems and their dependencies.
+// resolvedVersions maps each gem name to all of its resolved versions, since a lockfile may list
+// several platform-specific entries for the same gem (e.g. "1.18.10" and "1.18.10-x86_64-darwin").
 func parseSpecsSection(scanner *bufio.Scanner) (
 	orderedGems []*internalGemRef,
-	resolvedVersions map[string]string,
+	resolvedVersions map[string][]string,
 ) {
 	orderedGems = []*internalGemRef{}
-	resolvedVersions = make(map[string]string)
+	resolvedVersions = make(map[string][]string)
 	var currentGem *internalGemRef
 
 	for scanner.Scan() {
@@ -293,7 +295,7 @@ func parseSpecsSection(scanner *bufio.Scanner) (
 					Dependencies: make(map[string]internalGemDep),
 				}
 				orderedGems = append(orderedGems, currentGem)
-				resolvedVersions[name] = version
+				resolvedVersions[name] = append(resolvedVersions[name], version)
 			} else {
 
 				currentGem = nil
@@ -341,14 +343,17 @@ func parseGemfileLockDeps(lockFilePath string) (*GemGraphInput, error) {
 	gemRefMap := make(map[string]GemRef, len(orderedInternalGems))
 	for _, igem := range orderedInternalGems {
 		dependenciesForGemRef := make(map[string]GemDep, len(igem.Dependencies))
-		for depNameKey, internalDep := range igem.Dependencies {
-			resolvedDepVersion, found := resolvedVersions[internalDep.Name]
+		for _, internalDep := range igem.Dependencies {
+			resolvedDepVersions, found := resolvedVersions[internalDep.Name]
 			if !found {
 				log.Debug(fmt.Sprintf("Could not find resolved version for dependency '%s', skipping it.", internalDep.Name))
 				continue
 			}
-			depRefString := jsonGemPrefix + internalDep.Name + ":" + resolvedDepVersion
-			dependenciesForGemRef[depNameKey] = GemDep{Ref: depRefString, Direct: true}
+			// Link every platform variant of the dependency so none of them is mistaken for a root dependency.
+			for _, resolvedDepVersion := range resolvedDepVersions {
+				depRefString := jsonGemPrefix + internalDep.Name + ":" + resolvedDepVersion
+				dependenciesForGemRef[depRefString] = GemDep{Ref: depRefString, Direct: true}
+			}
 		}
 
 		publicRef := jsonGemPrefix + igem.Name + ":" + igem.Version

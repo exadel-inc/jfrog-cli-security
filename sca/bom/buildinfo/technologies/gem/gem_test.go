@@ -87,6 +87,55 @@ func TestCalculateUniqueDeps(t *testing.T) {
 	assert.ElementsMatch(t, uniqueDeps, expectedUniqueDeps, "First is actual, Second is Expected")
 }
 
+// Multiple platform entries of a transitive gem must all stay under their parent, not become root deps.
+func TestBuildFullGemDependencyGraphMultiPlatformTransitiveGem(t *testing.T) {
+	lockFile := filepath.Join(t.TempDir(), "Gemfile.lock")
+	lockContent := `GEM
+  remote: https://rubygems.org/
+  specs:
+    crass (1.0.8)
+    loofah (2.22.0)
+      crass (~> 1.0.2)
+      nokogiri (>= 1.12.0)
+    mini_portile2 (2.8.9)
+    nokogiri (1.18.10)
+      mini_portile2 (~> 2.8.2)
+      racc (~> 1.4)
+    nokogiri (1.18.10-arm64-darwin)
+      racc (~> 1.4)
+    nokogiri (1.18.10-x86_64-darwin)
+      racc (~> 1.4)
+    racc (1.8.1)
+
+PLATFORMS
+  arm64-darwin
+  ruby
+  x86_64-darwin
+
+DEPENDENCIES
+  loofah (= 2.22.0)
+`
+	require.NoError(t, os.WriteFile(lockFile, []byte(lockContent), 0600))
+
+	graphInput, err := parseGemfileLockDeps(lockFile)
+	require.NoError(t, err)
+	root := buildFullGemDependencyGraph(*graphInput, "repro-proj")
+
+	require.Len(t, root.Nodes, 1, "only loofah should be a direct dependency of the project root")
+	loofah := root.Nodes[0]
+	assert.Equal(t, "rubygems://loofah:2.22.0", loofah.Id)
+	childIds := make([]string, 0, len(loofah.Nodes))
+	for _, child := range loofah.Nodes {
+		childIds = append(childIds, child.Id)
+	}
+	assert.ElementsMatch(t, []string{
+		"rubygems://crass:1.0.8",
+		"rubygems://nokogiri:1.18.10",
+		"rubygems://nokogiri:1.18.10-arm64-darwin",
+		"rubygems://nokogiri:1.18.10-x86_64-darwin",
+	}, childIds)
+}
+
 func TestParseArtifactoryGemSourceUrl(t *testing.T) {
 	testCases := []struct {
 		name          string
