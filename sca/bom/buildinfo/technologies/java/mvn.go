@@ -354,9 +354,102 @@ func removeMavenConfig() (func() error, error) {
 	return restoreMavenConfig, err
 }
 
+// mavenProxy is a <proxy> entry of settings.xml.
+type mavenProxy struct {
+	ID            string
+	Protocol      string
+	Host          string
+	Port          string
+	Username      string
+	Password      string // #nosec G117 -- written to local temp file only
+	NonProxyHosts string
+}
+
+// proxiesFromEnv maps HTTPS_PROXY / HTTP_PROXY (and NO_PROXY) to Maven <proxy> entries,
+// since Maven ignores these environment variables.
+func proxiesFromEnv() (proxies []mavenProxy) {
+	var nonProxyHosts []string
+	for _, host := range strings.Split(getEnvAnyCase("NO_PROXY"), ",") {
+		if host = strings.TrimSpace(host); host != "" {
+			if strings.HasPrefix(host, ".") {
+				host = "*" + host
+			}
+			nonProxyHosts = append(nonProxyHosts, host)
+		}
+	}
+	for _, protocol := range []string{"https", "http"} {
+		envName := strings.ToUpper(protocol) + "_PROXY"
+		rawProxy := getEnvAnyCase(envName)
+		if rawProxy == "" {
+			continue
+		}
+		if !strings.Contains(rawProxy, "://") {
+			rawProxy = "http://" + rawProxy
+		}
+		proxyUrl, err := url.Parse(rawProxy)
+		if err != nil || proxyUrl.Hostname() == "" {
+			log.Warn(fmt.Sprintf("Ignoring %s for Maven: could not parse a proxy host from it.", envName))
+			continue
+		}
+		port := proxyUrl.Port()
+		if port == "" {
+			port = "80"
+			if proxyUrl.Scheme == "https" {
+				port = "443"
+			}
+		}
+		password, _ := proxyUrl.User.Password()
+		proxies = append(proxies, mavenProxy{
+			ID:            "jfrog-" + protocol + "-proxy",
+			Protocol:      protocol,
+			Host:          proxyUrl.Hostname(),
+			Port:          port,
+			Username:      proxyUrl.User.Username(),
+			Password:      password,
+			NonProxyHosts: strings.Join(nonProxyHosts, "|"),
+		})
+	}
+	return
+}
+
+func getEnvAnyCase(name string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return os.Getenv(strings.ToLower(name))
+}
+
+// addEnvProxiesIfMissing adds the environment proxies unless the user's settings already define proxies.
+func addEnvProxiesIfMissing(root *etree.Element) {
+	if existing := root.SelectElement("proxies"); existing != nil && len(existing.SelectElements("proxy")) > 0 {
+		return
+	}
+	envProxies := proxiesFromEnv()
+	if len(envProxies) == 0 {
+		return
+	}
+	proxiesEl := xmlGetOrCreate(root, "proxies")
+	for _, p := range envProxies {
+		proxyEl := proxiesEl.CreateElement("proxy")
+		xmlSetChild(proxyEl, "id", p.ID)
+		xmlSetChild(proxyEl, "active", "true")
+		xmlSetChild(proxyEl, "protocol", p.Protocol)
+		xmlSetChild(proxyEl, "host", p.Host)
+		xmlSetChild(proxyEl, "port", p.Port)
+		if p.Username != "" {
+			xmlSetChild(proxyEl, "username", p.Username)
+			xmlSetChild(proxyEl, "password", p.Password) // #nosec G117 -- written to local temp file only
+		}
+		if p.NonProxyHosts != "" {
+			xmlSetChild(proxyEl, "nonProxyHosts", p.NonProxyHosts)
+		}
+	}
+}
+
 // createSettingsXmlWithConfiguredArtifactory writes a temp settings.xml for the Maven run.
 // For curation runs it seeds from ~/.m2/settings.xml (preserving proxies etc.) and upserts
 // curation entries on top. For plain audit runs it uses the built-in template directly.
+// Proxies from HTTPS_PROXY / HTTP_PROXY are added unless the seeded settings define their own.
 func (mdt *MavenDepTreeManager) createSettingsXmlWithConfiguredArtifactory(settingsXmlPath string) error {
 	username, password, err := getArtifactoryAuthFromServer(mdt.server, mdt.isCurationCmd)
 	if err != nil {
@@ -411,11 +504,13 @@ func (mdt *MavenDepTreeManager) createSettingsXmlFromTemplate(username, password
 		Username                 string
 		Password                 string // #nosec G117 -- written to local temp file only
 		RemoteRepositoryFullPath string
+		Proxies                  []mavenProxy
 	}{
 		ID:                       id,
 		Username:                 username,
 		Password:                 password,
 		RemoteRepositoryFullPath: remoteRepositoryFullPath,
+		Proxies:                  proxiesFromEnv(),
 	})
 	if err != nil {
 		return err
@@ -443,6 +538,7 @@ func (mdt *MavenDepTreeManager) createSettingsXmlFromExisting(userSettingsPath, 
 	upsertCurationMirror(root, remoteRepositoryFullPath)
 	upsertCurationProfile(root, remoteRepositoryFullPath)
 	upsertCurationActiveProfile(root)
+	addEnvProxiesIfMissing(root)
 
 	doc.Indent(4)
 	buf, err := doc.WriteToBytes()

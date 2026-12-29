@@ -11,6 +11,26 @@
         </server>
     </servers>
 {{- end}}
+{{- if .Proxies}}
+    <proxies>
+{{- range .Proxies}}
+        <proxy>
+            <id>{{.ID}}</id>
+            <active>true</active>
+            <protocol>{{.Protocol}}</protocol>
+            <host>{{html .Host}}</host>
+            <port>{{.Port}}</port>
+{{- if .Username}}
+            <username>{{html .Username}}</username>
+            <password>{{html .Password}}</password>
+{{- end}}
+{{- if .NonProxyHosts}}
+            <nonProxyHosts>{{html .NonProxyHosts}}</nonProxyHosts>
+{{- end}}
+        </proxy>
+{{- end}}
+    </proxies>
+{{- end}}
     <mirrors>
         <mirror>
             <id>{{.ID}}</id>
