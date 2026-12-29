@@ -35,14 +35,11 @@ const (
 
 const artifactoryApiGemsPath = "/api/gems/"
 
-var sectionTerminators = map[string]bool{
-	"DEPENDENCIES":  true,
-	"PLATFORMS":     true,
-	"RUBY VERSION":  true,
-	"BUNDLED WITH":  true,
-	"GIT":           true,
-	"PATH":          true,
-	"PLUGIN SOURCE": true,
+// sourceSections are the Gemfile.lock sections whose "specs:" blocks list resolved gems.
+var sourceSections = map[string]bool{
+	"GEM":  true,
+	"GIT":  true,
+	"PATH": true,
 }
 
 type GemDep struct {
@@ -218,13 +215,6 @@ func parseLockfileToInternalData(lockFilePath string) (
 	}()
 
 	scanner := bufio.NewScanner(file)
-
-	if !advanceToSpecs(scanner) {
-		log.Debug("Could not find 'specs:' section in Gemfile.lock. Assuming no dependencies.")
-		return []*internalGemRef{}, make(map[string]string), nil
-
-	}
-
 	orderedGems, resolvedVersions = parseSpecsSection(scanner)
 
 	if scanErr := scanner.Err(); scanErr != nil {
@@ -234,27 +224,8 @@ func parseLockfileToInternalData(lockFilePath string) (
 	return orderedGems, resolvedVersions, nil
 }
 
-// advanceToSpecs moves the scanner to the line immediately following the "specs:" heading.
-// It returns true if the section is found, and false otherwise.
-func advanceToSpecs(scanner *bufio.Scanner) bool {
-	foundGemBlock := false
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !foundGemBlock {
-			if line == "GEM" {
-				foundGemBlock = true
-			}
-			continue
-		}
-		if line == "specs:" {
-			return true
-		}
-	}
-	return false
-}
-
-// parseSpecsSection processes the lines within the "specs:" block of the lockfile.
-// It uses indentation levels to distinguish between gems and their dependencies.
+// parseSpecsSection processes the lines within every "specs:" block of the GEM, GIT and PATH sections of the lockfile.
+// It uses indentation levels to distinguish between sections, gems and their dependencies.
 func parseSpecsSection(scanner *bufio.Scanner) (
 	orderedGems []*internalGemRef,
 	resolvedVersions map[string]string,
@@ -262,6 +233,7 @@ func parseSpecsSection(scanner *bufio.Scanner) (
 	orderedGems = []*internalGemRef{}
 	resolvedVersions = make(map[string]string)
 	var currentGem *internalGemRef
+	inSourceSection, inSpecs := false, false
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -271,11 +243,21 @@ func parseSpecsSection(scanner *bufio.Scanner) (
 			continue
 		}
 
-		if sectionTerminators[trimmedLine] {
-			break
-		}
-
 		indentation := countLeadingSpaces(line)
+		if indentation < 4 {
+			// A section heading (no indentation) or a section attribute such as "specs:" (2 spaces).
+			if indentation == 0 {
+				inSourceSection = sourceSections[trimmedLine]
+				inSpecs = false
+			} else {
+				inSpecs = inSourceSection && trimmedLine == "specs:"
+			}
+			currentGem = nil
+			continue
+		}
+		if !inSpecs {
+			continue
+		}
 
 		// The Gemfile.lock format uses indentation to define structure.
 		// A parent gem is indented by 4 spaces, and its dependencies are indented by 6.

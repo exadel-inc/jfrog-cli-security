@@ -3,10 +3,12 @@ package gem
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/jfrog/jfrog-client-go/utils/errorutils"
@@ -480,4 +482,41 @@ func TestGetNativeGemRegistryConfig(t *testing.T) {
 		var notConfigured *NotConfiguredError
 		assert.True(t, errors.As(err, &notConfigured), "must be classifiable as NotConfiguredError")
 	})
+}
+
+func TestParseGemfileLockDepsIncludesGitSpecs(t *testing.T) {
+	lockFile := filepath.Join(t.TempDir(), "Gemfile.lock")
+	require.NoError(t, os.WriteFile(lockFile, []byte(`GIT
+  remote: https://github.com/rack/rack.git
+  revision: 9a784f62b47330fc24de229a53b5a6d1b3d01e18
+  tag: v2.2.8
+  specs:
+    rack (2.2.8)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    rack-protection (2.2.4)
+      rack
+    sinatra (2.2.4)
+      rack (~> 2.2)
+      rack-protection (= 2.2.4)
+
+PLATFORMS
+  x86_64-linux
+
+DEPENDENCIES
+  rack!
+  sinatra (= 2.2.4)
+
+BUNDLED WITH
+   2.3.7
+`), 0644))
+
+	gemInput, err := parseGemfileLockDeps(lockFile)
+	require.NoError(t, err)
+	nodes := gemInput.Graph.Nodes
+	assert.ElementsMatch(t, []string{"rubygems://rack:2.2.8", "rubygems://rack-protection:2.2.4", "rubygems://sinatra:2.2.4"}, slices.Collect(maps.Keys(nodes)))
+	assert.Equal(t, "rubygems://rack:2.2.8", nodes["rubygems://sinatra:2.2.4"].Dependencies["rack"].Ref)
+	assert.Equal(t, "rubygems://rack:2.2.8", nodes["rubygems://rack-protection:2.2.4"].Dependencies["rack"].Ref)
 }
