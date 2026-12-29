@@ -329,6 +329,7 @@ func buildJavaDepTreeParams(params technologies.BuildInfoBomGeneratorParams, art
 	return java.DepTreeParams{
 		Server:                        artifactoryServerDetails,
 		DepsRepo:                      params.DependenciesRepository,
+		SnapshotRepo:                  params.DependenciesSnapshotRepository,
 		InsecureTls:                   params.InsecureTls,
 		IsMavenDepTreeInstalled:       params.IsMavenDepTreeInstalled,
 		UseWrapper:                    params.UseWrapper,
@@ -394,6 +395,7 @@ func SetResolutionRepoInParamsIfExists(params *technologies.BuildInfoBomGenerato
 	}
 	// If the configuration file is found, the server details and the target repository are extracted from it.
 	params.DependenciesRepository = artifactoryDetails.TargetRepository
+	params.DependenciesSnapshotRepository = artifactoryDetails.SnapshotRepository
 	params.ServerDetails = artifactoryDetails.ServerDetails
 	serverDetails = artifactoryDetails.ServerDetails
 	log.Info(fmt.Sprintf("%s: using Artifactory repository %q from %s.yaml config file", tech.String(), artifactoryDetails.TargetRepository, tech.String()))

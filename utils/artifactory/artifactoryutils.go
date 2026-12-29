@@ -12,6 +12,7 @@ import (
 	"github.com/jfrog/jfrog-client-go/utils/log"
 
 	artifactoryUtils "github.com/jfrog/jfrog-cli-core/v2/artifactory/utils"
+	"github.com/jfrog/jfrog-cli-core/v2/common/build"
 	"github.com/jfrog/jfrog-cli-core/v2/common/project"
 	"github.com/jfrog/jfrog-cli-core/v2/common/spec"
 	"github.com/jfrog/jfrog-cli-core/v2/plugins/common"
@@ -23,13 +24,15 @@ import (
 type ArtifactoryDetails struct {
 	ServerDetails    *config.ServerDetails
 	TargetRepository string
+	// SnapshotRepository is the resolver snapshot repository (Maven only, 'jf mvn-config --repo-resolve-snapshots').
+	SnapshotRepository string
 }
 
 // Searches for a configuration file based on the technology type in the current directory.
 // If found, it extract ArtifactoryDetails from it to used as registry resolution target.
 func GetResolutionRepoIfExists(tech techutils.Technology) (details *ArtifactoryDetails, err error) {
 	// If the resolver repository doesn't exist and triggers a MissingResolverErr in ReadResolutionOnlyConfiguration, the repoConfig becomes nil. In this scenario, there is no depsRepo to set, nor is there a necessity to do so.
-	if repoConfig, e := getArtifactoryRepositoryConfig(tech); e != nil {
+	if repoConfig, snapshotRepo, e := getArtifactoryRepositoryConfig(tech); e != nil {
 		err = fmt.Errorf("failed getting artifactory repository config: %s", e.Error())
 	} else if repoConfig != nil {
 		// If the configuration file is found, the server details and the target repository are extracted from it.
@@ -37,14 +40,14 @@ func GetResolutionRepoIfExists(tech techutils.Technology) (details *ArtifactoryD
 		if e != nil {
 			err = fmt.Errorf("failed getting server details: %s", e.Error())
 		} else {
-			details = &ArtifactoryDetails{ServerDetails: serverDetails, TargetRepository: repoConfig.TargetRepo()}
+			details = &ArtifactoryDetails{ServerDetails: serverDetails, TargetRepository: repoConfig.TargetRepo(), SnapshotRepository: snapshotRepo}
 		}
 	}
 	return
 }
 
 // Searches for the configuration file based on the technology type. If found, it extracts the resolver repository from it.
-func getArtifactoryRepositoryConfig(tech techutils.Technology) (repoConfig *project.RepositoryConfig, err error) {
+func getArtifactoryRepositoryConfig(tech techutils.Technology) (repoConfig *project.RepositoryConfig, snapshotRepo string, err error) {
 	configFilePath, exists, err := project.GetProjectConfFilePath(tech.GetProjectType())
 	if err != nil {
 		err = fmt.Errorf("failed while searching for %s.yaml config file: %s", tech.String(), err.Error())
@@ -69,7 +72,13 @@ func getArtifactoryRepositoryConfig(tech techutils.Technology) (repoConfig *proj
 		}
 	}
 	// If the configuration file is found, the resolver repository is extracted from it.
-	repoConfig, err = project.ReadResolutionOnlyConfiguration(configFilePath)
+	log.Debug("Preparing to read the config file", configFilePath)
+	vConfig, err := project.ReadConfigFile(configFilePath, project.YAML)
+	if err != nil {
+		err = fmt.Errorf("failed while reading %s.yaml config file: %s", tech.String(), err.Error())
+		return
+	}
+	repoConfig, err = project.GetRepoConfigByPrefix(configFilePath, project.ProjectConfigResolverPrefix, vConfig)
 	if err != nil {
 		var missingResolverErr *project.MissingResolverErr
 		if !errors.As(err, &missingResolverErr) {
@@ -82,6 +91,7 @@ func getArtifactoryRepositoryConfig(tech techutils.Technology) (repoConfig *proj
 	}
 	if repoConfig != nil {
 		log.Debug("Using resolver config from", configFilePath)
+		snapshotRepo = vConfig.GetString(project.ProjectConfigResolverPrefix + "." + build.SnapshotRepo)
 	}
 	return
 }

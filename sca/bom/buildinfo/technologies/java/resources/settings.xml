@@ -9,13 +9,20 @@
             <username>{{.Username}}</username>
             <password>{{.Password}}</password>
         </server>
+{{- if .SnapshotRepositoryFullPath}}
+        <server>
+            <id>{{.ID}}-snapshots</id>
+            <username>{{.Username}}</username>
+            <password>{{.Password}}</password>
+        </server>
+{{- end}}
     </servers>
 {{- end}}
     <mirrors>
         <mirror>
             <id>{{.ID}}</id>
             <url>{{.RemoteRepositoryFullPath}}</url>
-            <mirrorOf>*</mirrorOf>
+            <mirrorOf>*{{if .SnapshotRepositoryFullPath}},!{{.ID}}-snapshots{{end}}</mirrorOf>
         </mirror>
     </mirrors>
     <profiles>
@@ -23,12 +30,25 @@
             <repositories>
                 <repository>
                     <snapshots>
-                        <enabled>true</enabled>
+                        <enabled>{{if .SnapshotRepositoryFullPath}}false{{else}}true{{end}}</enabled>
                     </snapshots>
                     <id>{{.ID}}</id>
                     <name>mavenRepo</name>
                     <url>{{.RemoteRepositoryFullPath}}</url>
                 </repository>
+{{- if .SnapshotRepositoryFullPath}}
+                <repository>
+                    <releases>
+                        <enabled>false</enabled>
+                    </releases>
+                    <snapshots>
+                        <enabled>true</enabled>
+                    </snapshots>
+                    <id>{{.ID}}-snapshots</id>
+                    <name>mavenSnapshotsRepo</name>
+                    <url>{{.SnapshotRepositoryFullPath}}</url>
+                </repository>
+{{- end}}
             </repositories>
             <id>{{.ID}}</id>
         </profile>
