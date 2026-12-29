@@ -3,7 +3,6 @@ package python
 import (
 	"testing"
 
-	"github.com/jfrog/gofrog/version"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -307,6 +306,24 @@ func TestResolveVersionRange(t *testing.T) {
 			candidates: []string{"1.4.0", "1.5.0", "1.6.0"},
 			want:       "1.6.0",
 		},
+		{
+			name:       "pre-release of the lower bound does not satisfy it",
+			rangeSpec:  ">=4.15.0",
+			candidates: []string{"4.14.1", "4.15.0rc1", "4.15.0"},
+			want:       "4.15.0",
+		},
+		{
+			name:       "final release preferred over newer pre-release",
+			rangeSpec:  ">=1.0.0",
+			candidates: []string{"1.0.0", "1.1.0", "2.0.0a4", "2.0.0b1"},
+			want:       "1.1.0",
+		},
+		{
+			name:       "newest pre-release when no final release matches",
+			rangeSpec:  ">=2.0.0a1",
+			candidates: []string{"1.0.0", "2.0.0a4", "2.0.0b1", "2.0.0.dev3"},
+			want:       "2.0.0b1",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -327,6 +344,12 @@ func TestVersionMatchesRange(t *testing.T) {
 		{"1.3.9", ">=1.4.0", false},
 		{"1.4.0", "!=1.4.0", false},
 		{"1.4.1", "!=1.4.0", true},
+		{"4.15.0rc1", ">=4.15.0", false},
+		{"2.0.0a4", "<2.0.0", true},
+		{"2.0.0.post1", ">2.0.0", true},
+		{"2.0.0.dev1", ">=2.0.0a1", false},
+		{"2.0", "==2.0.0", true},
+		{"1!1.0.0", ">=2.0.0", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.v+"_"+tc.rangeSpec, func(t *testing.T) {
@@ -352,13 +375,14 @@ func TestVersionMatchesConstraintCompatibleRelease(t *testing.T) {
 		{"1.4.9", "~=1.4.2", true},
 		{"1.5.0", "~=1.4.2", false},
 		{"1.4.1", "~=1.4.2", false},
+		{"1.5.0rc1", "~=1.4.2", false},
 		// unrecognized operator should not match
 		{"1.0.0", "1.0.0", false},
 		{"1.0.0", "===1.0.0", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.v+"_"+tc.constraint, func(t *testing.T) {
-			assert.Equal(t, tc.want, versionMatchesConstraint(version.NewVersion(tc.v), tc.constraint))
+			assert.Equal(t, tc.want, versionMatchesConstraint(tc.v, tc.constraint))
 		})
 	}
 }

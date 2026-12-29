@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -416,7 +417,9 @@ func WrapUvCurationErr(combinedOutput string, cause error) error {
 	return cause
 }
 
-// ResolveVersionRange returns the newest version from candidates satisfying rangeSpec.
+// ResolveVersionRange returns the newest version from candidates satisfying rangeSpec,
+// ordered per PEP 440. Like pip, final releases are preferred over pre-releases; a
+// pre-release is returned only when no final release satisfies rangeSpec.
 // Returns "" if no candidate matches.
 func ResolveVersionRange(rangeSpec string, candidates []string) string {
 	var matching []string
@@ -428,25 +431,19 @@ func ResolveVersionRange(rangeSpec string, candidates []string) string {
 	if len(matching) == 0 {
 		return ""
 	}
-	slices.SortFunc(matching, func(a, b string) int {
-		va := version.NewVersion(a)
-		switch {
-		case va.Compare(b) < 0:
-			return -1
-		case va.Compare(b) > 0:
-			return 1
-		default:
-			return 0
+	slices.SortFunc(matching, func(a, b string) int { return comparePep440(b, a) })
+	for _, v := range matching {
+		if !isPep440PreRelease(v) {
+			return v
 		}
-	})
+	}
 	return matching[0]
 }
 
 // versionMatchesRange reports whether v satisfies all constraints in rangeSpec.
 func versionMatchesRange(v, rangeSpec string) bool {
-	ver := version.NewVersion(v)
 	for _, part := range strings.Split(rangeSpec, ",") {
-		if !versionMatchesConstraint(ver, strings.TrimSpace(part)) {
+		if !versionMatchesConstraint(v, strings.TrimSpace(part)) {
 			return false
 		}
 	}
@@ -454,7 +451,7 @@ func versionMatchesRange(v, rangeSpec string) bool {
 }
 
 // versionMatchesConstraint reports whether v satisfies a single PEP 440 specifier.
-func versionMatchesConstraint(ver *version.Version, constraint string) bool {
+func versionMatchesConstraint(v, constraint string) bool {
 	for _, op := range []string{"~=", "!=", ">=", "<=", ">", "<", "=="} {
 		if !strings.HasPrefix(constraint, op) {
 			continue
@@ -462,20 +459,20 @@ func versionMatchesConstraint(ver *version.Version, constraint string) bool {
 		c := constraint[len(op):]
 		switch op {
 		case ">=":
-			return ver.Compare(c) <= 0
+			return comparePep440(v, c) >= 0
 		case ">":
-			return ver.Compare(c) < 0
+			return comparePep440(v, c) > 0
 		case "<=":
-			return ver.Compare(c) >= 0
+			return comparePep440(v, c) <= 0
 		case "<":
-			return ver.Compare(c) > 0
+			return comparePep440(v, c) < 0
 		case "==":
-			return ver.Compare(c) == 0
+			return comparePep440(v, c) == 0
 		case "!=":
-			return ver.Compare(c) != 0
+			return comparePep440(v, c) != 0
 		case "~=":
 			// PEP 440: ~= X.Y means >= X.Y AND < (X+1).0; ~= X.Y.Z means >= X.Y.Z AND < X.(Y+1).0
-			if !ver.AtLeast(c) {
+			if comparePep440(v, c) < 0 {
 				return false
 			}
 			parts := strings.Split(c, ".")
@@ -489,9 +486,88 @@ func versionMatchesConstraint(ver *version.Version, constraint string) bool {
 				return false
 			}
 			upperParts[len(upperParts)-1] = strconv.Itoa(last + 1)
-			upper := strings.Join(upperParts, ".") + ".0"
-			return !ver.AtLeast(upper)
+			// .dev0 is the lowest PEP 440 version of the upper release, so its pre-releases are excluded too.
+			upper := strings.Join(upperParts, ".") + ".0.dev0"
+			return comparePep440(v, upper) < 0
 		}
 	}
 	return false
+}
+
+// Groups: (1) epoch, (2) release, (3) pre-release label, (4) pre-release number,
+// (5) implicit post number, (6) post label, (7) post number, (8) dev label, (9) dev number.
+var pep440VersionRegex = regexp.MustCompile(`(?i)^\s*v?(?:(\d+)!)?(\d+(?:\.\d+)*)` +
+	`(?:[-_.]?(alpha|beta|preview|pre|a|b|c|rc)[-_.]?(\d*))?` +
+	`(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d*))?` +
+	`(?:[-_.]?(dev)[-_.]?(\d*))?` +
+	`(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?\s*$`)
+
+// pep440Key is the sort key of a PEP 440 version, compared field by field.
+type pep440Key struct {
+	epoch   int
+	release []int
+	// pre is {phase, number}: phase -1 for a dev release of the final, 0/1/2 for a/b/rc, 3 for none.
+	pre  [2]int
+	post int // -1 when absent
+	dev  int // math.MaxInt when absent
+}
+
+func parsePep440(v string) (pep440Key, bool) {
+	m := pep440VersionRegex.FindStringSubmatch(v)
+	if m == nil {
+		return pep440Key{}, false
+	}
+	atoi := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	key := pep440Key{epoch: atoi(m[1]), pre: [2]int{3, 0}, post: -1, dev: math.MaxInt}
+	for _, p := range strings.Split(m[2], ".") {
+		key.release = append(key.release, atoi(p))
+	}
+	for len(key.release) > 1 && key.release[len(key.release)-1] == 0 {
+		key.release = key.release[:len(key.release)-1]
+	}
+	switch strings.ToLower(m[3]) {
+	case "":
+	case "a", "alpha":
+		key.pre = [2]int{0, atoi(m[4])}
+	case "b", "beta":
+		key.pre = [2]int{1, atoi(m[4])}
+	default: // rc, c, pre, preview
+		key.pre = [2]int{2, atoi(m[4])}
+	}
+	if m[5] != "" {
+		key.post = atoi(m[5])
+	} else if m[6] != "" {
+		key.post = atoi(m[7])
+	}
+	if m[8] != "" {
+		key.dev = atoi(m[9])
+		if m[3] == "" && key.post < 0 {
+			key.pre = [2]int{-1, 0}
+		}
+	}
+	return key, true
+}
+
+// comparePep440 orders a and b per PEP 440 (pre-releases before the final release),
+// returning -1, 0 or 1. Versions that are not valid PEP 440 fall back to gofrog ordering.
+func comparePep440(a, b string) int {
+	ka, okA := parsePep440(a)
+	kb, okB := parsePep440(b)
+	if !okA || !okB {
+		// gofrog's Compare returns 1 when its argument is newer than the receiver.
+		return version.NewVersion(b).Compare(a)
+	}
+	return cmp.Or(
+		cmp.Compare(ka.epoch, kb.epoch),
+		slices.Compare(ka.release, kb.release),
+		slices.Compare(ka.pre[:], kb.pre[:]),
+		cmp.Compare(ka.post, kb.post),
+		cmp.Compare(ka.dev, kb.dev),
+	)
+}
+
+// isPep440PreRelease reports whether v is a PEP 440 pre-release or development release.
+func isPep440PreRelease(v string) bool {
+	key, ok := parsePep440(v)
+	return ok && (key.pre[0] != 3 || key.dev != math.MaxInt)
 }
