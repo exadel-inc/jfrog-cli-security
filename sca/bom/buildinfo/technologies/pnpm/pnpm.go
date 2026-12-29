@@ -265,7 +265,7 @@ func installProjectIfNeeded(pnpmExecPath, workingDir string) (dirForDependencies
 // calculateDependencies runs `pnpm ls --json` in workingDir (which must already be
 // installed) and converts the output into an Xray dependency tree.
 func calculateDependencies(executablePath, workingDir string, params technologies.BuildInfoBomGeneratorParams) (dependencyTrees []*xrayUtils.GraphNode, uniqueDeps []string, err error) {
-	lsArgs := append([]string{"--depth", params.MaxTreeDepth, "--json", "--long"}, params.Args...)
+	lsArgs := getPnpmLsArgs(workingDir, params)
 	log.Debug("Running Pnpm ls command with args:", lsArgs)
 	npmLsCmdContent, err := getPnpmCmd(executablePath, workingDir, "ls", lsArgs...).RunWithOutput()
 	if err != nil {
@@ -278,6 +278,16 @@ func calculateDependencies(executablePath, workingDir string, params technologie
 	}
 	dependencyTrees, uniqueDeps = parsePnpmLSContent(*output)
 	return
+}
+
+// getPnpmLsArgs builds the 'pnpm ls' arguments. At a workspace root (pnpm-workspace.yaml present)
+// it adds --recursive so every workspace member is listed, not only the root project.
+func getPnpmLsArgs(workingDir string, params technologies.BuildInfoBomGeneratorParams) []string {
+	lsArgs := []string{"--depth", params.MaxTreeDepth, "--json", "--long"}
+	if isWorkspace, _ := fileutils.IsFileExists(filepath.Join(workingDir, "pnpm-workspace.yaml"), false); isWorkspace {
+		lsArgs = append(lsArgs, "--recursive")
+	}
+	return append(lsArgs, params.Args...)
 }
 
 // filterProjectsByScope returns a shallow copy of projects with dev or prod
@@ -592,9 +602,12 @@ func parsePnpmLSContent(projectInfo []pnpmLsProject) (dependencyTrees []*xrayUti
 		// Local workspace members are project roots, not published packages: keep them
 		// in the tree for attribution but drop them from the HEAD-check set so we don't
 		// query Artifactory for a package that doesn't exist (404).
-		for name, dependency := range project.Dependencies {
-			if dependency.Local {
-				_ = uniqueDepsSet.Remove(getDependencyId(dependencyName(name, dependency), dependency.Version))
+		// 'pnpm ls' reports a workspace member another member depends on as "link:<path>".
+		for _, deps := range []map[string]pnpmLsDependency{project.Dependencies, project.DevDependencies} {
+			for name, dependency := range deps {
+				if dependency.Local || strings.HasPrefix(dependency.Version, "link:") {
+					_ = uniqueDepsSet.Remove(getDependencyId(dependencyName(name, dependency), dependency.Version))
+				}
 			}
 		}
 	}
