@@ -29,6 +29,8 @@ const (
 	gradleDepTreeInitFile   = "gradledeptree.init"
 	gradleDepTreeOutputFile = "gradledeptree.out"
 	gradleNoCacheFlag       = "-Dorg.gradle.configuration-cache=false"
+	// Parallel execution makes Gradle (9+) reject the dependency resolution done by generateDepTrees (see gradle-dep-tree#36)
+	gradleNoParallelFlag    = "-Dorg.gradle.parallel=false"
 	gradleDepTreeInitScript = `initscript {
 	repositories { %s
 		mavenCentral()
@@ -172,11 +174,24 @@ func (gdt *gradleDepTreeManager) execGradleDepTree(depTreeDir string) (outputFil
 		return
 	}
 	outputFilePath := filepath.Join(depTreeDir, gradleDepTreeOutputFile)
+	if output, err := buildGradleExecCommand(gradleExecPath, gdt.useWrapper, gdt.getDepTreeTasks(depTreeDir, outputFilePath)).CombinedOutput(); err != nil {
+		return nil, errorutils.CheckErrorf("error running gradle-dep-tree: %s\n%s", err.Error(), string(output))
+	}
+	defer func() {
+		err = errors.Join(err, errorutils.CheckError(os.Remove(outputFilePath)))
+	}()
+	outputFileContent, err = os.ReadFile(outputFilePath)
+	err = errorutils.CheckError(err)
+	return
+}
+
+func (gdt *gradleDepTreeManager) getDepTreeTasks(depTreeDir, outputFilePath string) []string {
 	tasks := []string{
 		"clean",
 		"generateDepTrees", "-I", filepath.Join(depTreeDir, gradleDepTreeInitFile),
 		"-q",
 		gradleNoCacheFlag,
+		gradleNoParallelFlag,
 		fmt.Sprintf("-Dcom.jfrog.depsTreeOutputFile=%s", outputFilePath),
 		"-Dcom.jfrog.includeAllBuildFiles=true",
 		fmt.Sprintf("-Dcom.jfrog.includeIncludedBuilds=%t", gdt.useIncludedBuilds),
@@ -189,16 +204,7 @@ func (gdt *gradleDepTreeManager) execGradleDepTree(depTreeDir string) (outputFil
 	if gdt.isCurationCmd {
 		tasks = append(tasks, "-Dcom.jfrog.curationAuditMode=true")
 	}
-
-	if output, err := buildGradleExecCommand(gradleExecPath, gdt.useWrapper, tasks).CombinedOutput(); err != nil {
-		return nil, errorutils.CheckErrorf("error running gradle-dep-tree: %s\n%s", err.Error(), string(output))
-	}
-	defer func() {
-		err = errors.Join(err, errorutils.CheckError(os.Remove(outputFilePath)))
-	}()
-	outputFileContent, err = os.ReadFile(outputFilePath)
-	err = errorutils.CheckError(err)
-	return
+	return tasks
 }
 
 func getDepTreeArtifactoryRepository(remoteRepo string, server *config.ServerDetails, isCurationCmd bool) (string, error) {

@@ -202,3 +202,9 @@ func TestMergePluginNodeTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestGradleDepTreeTasksDisableParallel(t *testing.T) {
+	tasks := (&gradleDepTreeManager{}).getDepTreeTasks("dir", "out")
+	assert.Contains(t, tasks, "-Dorg.gradle.parallel=false")
+	assert.Contains(t, tasks, "-Dorg.gradle.configuration-cache=false")
+}
